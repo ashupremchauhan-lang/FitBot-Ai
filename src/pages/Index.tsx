@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { FitnessPlanner } from "@/components/FitnessPlanner";
 import { AIChat } from "@/components/AIChat";
 import { Button } from "@/components/ui/button";
-import { Activity, Sparkles, LogIn, LogOut, History, TrendingUp } from "lucide-react";
+import { Activity, Sparkles, LogIn, LogOut, History, TrendingUp, Crown } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 
 const Index = () => {
