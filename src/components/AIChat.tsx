@@ -1,10 +1,15 @@
 import { useState, useRef, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Bot, Send, Loader2 } from "lucide-react";
+import { Bot, Send, Loader2, Crown } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
+import { useSubscription } from "@/hooks/useSubscription";
+import { useChatUsage } from "@/hooks/useChatUsage";
+import type { User } from "@supabase/supabase-js";
 
 interface Message {
   role: "user" | "assistant";
@@ -12,7 +17,9 @@ interface Message {
 }
 
 export const AIChat = () => {
+  const navigate = useNavigate();
   const { toast } = useToast();
+  const [user, setUser] = useState<User | null>(null);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
@@ -24,6 +31,19 @@ export const AIChat = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_, session) => {
+      setUser(session?.user ?? null);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const { subscription } = useSubscription(user);
+  const { canSend, remaining, incrementUsage, FREE_DAILY_LIMIT } = useChatUsage(user, subscription.plan);
+
+  useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
@@ -31,6 +51,25 @@ export const AIChat = () => {
 
   const sendMessage = async () => {
     if (!input.trim() || loading) return;
+
+    if (!user) {
+      toast({
+        title: "Sign in required",
+        description: "Please sign in to chat with FitBot.",
+        variant: "destructive",
+      });
+      navigate("/auth");
+      return;
+    }
+
+    if (!canSend) {
+      toast({
+        title: "Daily limit reached",
+        description: "Upgrade to Premium for unlimited chats!",
+        variant: "destructive",
+      });
+      return;
+    }
 
     const userMessage: Message = { role: "user", content: input };
     setMessages(prev => [...prev, userMessage]);
@@ -53,6 +92,9 @@ export const AIChat = () => {
         throw new Error("Failed to get response");
       }
 
+      // Increment usage after successful send
+      await incrementUsage();
+
       const reader = response.body?.getReader();
       const decoder = new TextDecoder();
       let assistantContent = "";
@@ -61,7 +103,6 @@ export const AIChat = () => {
         let textBuffer = "";
         let streamDone = false;
 
-        // Add assistant message placeholder
         setMessages(prev => [...prev, { role: "assistant", content: "" }]);
 
         while (!streamDone) {
@@ -119,17 +160,35 @@ export const AIChat = () => {
     }
   };
 
+  const isUnlimited = subscription.plan === "premium" || subscription.plan === "pro";
+
   return (
     <Card className="h-[600px] flex flex-col shadow-card">
       <div className="p-6 border-b bg-card">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl gradient-energy flex items-center justify-center shadow-glow">
-            <Bot className="w-6 h-6 text-white" />
+            <Bot className="w-6 h-6 text-primary-foreground" />
           </div>
-          <div>
+          <div className="flex-1">
             <h2 className="text-2xl font-bold">FitBot AI</h2>
             <p className="text-sm text-muted-foreground">Your personal fitness assistant</p>
           </div>
+          {!isUnlimited && user && (
+            <div className="text-right">
+              <p className="text-xs text-muted-foreground">
+                {remaining}/{FREE_DAILY_LIMIT} left today
+              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-xs text-primary h-auto p-0"
+                onClick={() => navigate("/pricing")}
+              >
+                <Crown className="w-3 h-3 mr-1" />
+                Upgrade
+              </Button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -143,7 +202,7 @@ export const AIChat = () => {
               <div
                 className={`max-w-[80%] rounded-2xl px-4 py-3 ${
                   message.role === "user"
-                    ? "gradient-energy text-white shadow-energy"
+                    ? "gradient-energy text-primary-foreground shadow-energy"
                     : "bg-muted text-foreground"
                 }`}
               >
@@ -159,6 +218,25 @@ export const AIChat = () => {
               </div>
             </div>
           )}
+          {!canSend && !loading && (
+            <div className="flex justify-center">
+              <div className="bg-primary/5 border border-primary/20 rounded-2xl px-6 py-4 text-center">
+                <Crown className="w-6 h-6 text-primary mx-auto mb-2" />
+                <p className="text-sm font-medium">Daily limit reached</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Upgrade to Premium for unlimited AI chats
+                </p>
+                <Button
+                  size="sm"
+                  variant="energy"
+                  className="mt-3"
+                  onClick={() => navigate("/pricing")}
+                >
+                  View Plans
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </ScrollArea>
 
@@ -168,20 +246,20 @@ export const AIChat = () => {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-            placeholder="Ask about workouts, diet, or fitness goals..."
-            disabled={loading}
+            placeholder={canSend ? "Ask about workouts, diet, or fitness goals..." : "Daily limit reached – upgrade to continue"}
+            disabled={loading || !canSend}
             className="flex-1"
           />
           <Button
             onClick={sendMessage}
-            disabled={loading || !input.trim()}
+            disabled={loading || !input.trim() || !canSend}
             className="gradient-energy hover:opacity-90 transition-opacity"
           >
             <Send className="w-4 h-4" />
           </Button>
         </div>
         <p className="text-xs text-muted-foreground mt-2 text-center">
-          Get personalized fitness advice powered by AI
+          {isUnlimited ? "Unlimited AI fitness coaching ✨" : "Get personalized fitness advice powered by AI"}
         </p>
       </div>
     </Card>
