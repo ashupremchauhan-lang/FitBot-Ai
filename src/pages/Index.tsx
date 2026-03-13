@@ -40,6 +40,14 @@ const Index = () => {
               <>
                 <Button
                   variant="outline"
+                  onClick={() => navigate("/pricing")}
+                  className="gap-2"
+                >
+                  <Crown className="w-4 h-4" />
+                  Pricing
+                </Button>
+                <Button
+                  variant="outline"
                   onClick={() => navigate("/progress")}
                   className="gap-2"
                 >
